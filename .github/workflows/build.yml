@@ -1,0 +1,47 @@
+name: Build and smoke test
+on:
+  pull_request:
+  push:
+    branches: [supabase-auth]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - name: Configure public Supabase settings
+        run: cp .env.example .env.local
+      - run: npm run build
+      - name: Smoke test routes
+        run: |
+          npm run start > /tmp/shopsphere.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true; cat /tmp/shopsphere.log' EXIT
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          const base = 'http://localhost:3000'
+          for (let i=0;i<30;i++) {
+            try { if ((await fetch(base)).ok) break } catch {}
+            await new Promise(r=>setTimeout(r,2000))
+          }
+          for (const path of ['/','/login','/signup']) {
+            const r=await fetch(base+path,{redirect:'manual'})
+            console.log(path,r.status)
+            assert.equal(r.status,200)
+          }
+          for (const [path,target] of [['/dashboard','/login'],['/dashboard/settings','/login'],['/auth/confirm','/login?error=confirmation']]) {
+            const r=await fetch(base+path,{redirect:'manual'})
+            const location=r.headers.get('location')
+            console.log(path,r.status,location)
+            assert.ok([303,307,308].includes(r.status))
+            const url=new URL(location,base)
+            assert.equal(url.pathname+url.search,target)
+          }
+          JS
+      - name: Dependency security audit
+        run: npm audit --audit-level=high
