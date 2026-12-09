@@ -1,0 +1,2 @@
+import Link from 'next/link'
+export default function Home(){return <main><h1>Welcome to ShopSphere</h1><p>Your shopping journey starts here.</p><Link className="button" href="/signup">Create account</Link> <Link href="/login">Log in</Link></main>}
