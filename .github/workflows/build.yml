@@ -1,0 +1,37 @@
+name: Build and smoke test
+on:
+  pull_request:
+  push:
+    branches: [supabase-auth]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - name: Configure public Supabase settings
+        run: cp .env.example .env.local
+      - run: npm run build
+      - name: Smoke test routes
+        run: |
+          npm run start > /tmp/shopsphere.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true; cat /tmp/shopsphere.log' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/ > /dev/null; then break; fi
+            sleep 2
+          done
+          for route in / /login /signup; do
+            curl -fsS "http://localhost:3000$route" > /dev/null
+          done
+          for route in /dashboard /dashboard/settings; do
+            curl -sS -D /tmp/headers -o /dev/null "http://localhost:3000$route"
+            grep -Ei '^location: (http://localhost:3000)?/login\r?$' /tmp/headers
+          done
+          curl -sS -D /tmp/headers -o /dev/null http://localhost:3000/auth/confirm
+          grep -Ei '^location: (http://localhost:3000)?/login\?error=confirmation' /tmp/headers
