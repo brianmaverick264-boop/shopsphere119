@@ -22,16 +22,26 @@ jobs:
           npm run start > /tmp/shopsphere.log 2>&1 &
           pid=$!
           trap 'kill "$pid" || true; cat /tmp/shopsphere.log' EXIT
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:3000/ > /dev/null; then break; fi
-            sleep 2
-          done
-          for route in / /login /signup; do
-            curl -fsS "http://localhost:3000$route" > /dev/null
-          done
-          for route in /dashboard /dashboard/settings; do
-            curl -sS -D /tmp/headers -o /dev/null "http://localhost:3000$route"
-            grep -Ei '^location: (http://localhost:3000)?/login\r?$' /tmp/headers
-          done
-          curl -sS -D /tmp/headers -o /dev/null http://localhost:3000/auth/confirm
-          grep -Ei '^location: (http://localhost:3000)?/login\?error=confirmation' /tmp/headers
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          const base = 'http://localhost:3000'
+          for (let i=0;i<30;i++) {
+            try { if ((await fetch(base)).ok) break } catch {}
+            await new Promise(r=>setTimeout(r,2000))
+          }
+          for (const path of ['/','/login','/signup']) {
+            const r=await fetch(base+path,{redirect:'manual'})
+            console.log(path,r.status)
+            assert.equal(r.status,200)
+          }
+          for (const [path,target] of [['/dashboard','/login'],['/dashboard/settings','/login'],['/auth/confirm','/login?error=confirmation']]) {
+            const r=await fetch(base+path,{redirect:'manual'})
+            const location=r.headers.get('location')
+            console.log(path,r.status,location)
+            assert.ok([303,307,308].includes(r.status))
+            const url=new URL(location,base)
+            assert.equal(url.pathname+url.search,target)
+          }
+          JS
+      - name: Dependency security audit
+        run: npm audit --audit-level=high
